@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>點心視覺訓練 - 介面修復版</title>
+    <style>
+        :root { --target-size: 5cm; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background-color: black; overflow: hidden; font-family: sans-serif; }
+        
+        #game-area { position: relative; width: 100vw; height: 100vh; display: none; }
+        #target-container { position: absolute; width: var(--target-size); height: var(--target-size); display: flex; justify-content: center; align-items: center; z-index: 5; }
+        #dimsum-img { width: 100%; height: 100%; object-fit: contain; border: 8px solid white; border-radius: 15px; background-color: #222; }
+        
+        /* 設定面板優化：固定高度與內部滾動 */
+        #settings-btn { position: fixed; top: 10px; left: 10px; z-index: 9999; padding: 10px 15px; background: #f1c40f; color: black; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        
+        #settings-panel { 
+            position: fixed; top: 55px; left: 10px; z-index: 9999; 
+            background: #2c3e50; border: 3px solid #f1c40f; border-radius: 12px;
+            width: 320px; display: none; color: white;
+            max-height: 80vh; /* 限制高度，防止超出螢幕 */
+            display: none; flex-direction: column;
+        }
+
+        .settings-content {
+            padding: 15px;
+            overflow-y: auto; /* 選項過多時可捲動 */
+            flex-grow: 1;
+        }
+
+        .section-title { color: #f1c40f; font-size: 16px; margin: 10px 0 8px 0; border-bottom: 1px solid #555; font-weight: bold; }
+        
+        .option-row { display: flex; align-items: center; margin-bottom: 10px; cursor: pointer; }
+        .option-row input[type="checkbox"] { width: 25px; height: 25px; margin-right: 12px; cursor: pointer; }
+        .option-text { font-size: 16px; }
+
+        select, input[type="range"] { width: 100%; margin-top: 5px; cursor: pointer; }
+
+        /* 固定在底部的按鈕 */
+        .button-area {
+            padding: 15px;
+            background: #1a252f;
+            border-bottom-left-radius: 8px;
+            border-bottom-right-radius: 8px;
+        }
+        .save-btn { 
+            background: #27ae60; color: white; border: none; 
+            width: 100%; padding: 12px; font-weight: bold; 
+            cursor: pointer; border-radius: 5px; font-size: 18px;
+        }
+        .save-btn:hover { background: #2ecc71; }
+
+        #start-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: black; display: flex; justify-content: center; align-items: center; z-index: 10000; }
+        .btn-start { padding: 30px 60px; font-size: 36px; background-color: #f1c40f; color: black; border: none; border-radius: 15px; cursor: pointer; font-weight: bold; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+    </style>
+</head>
+<body>
+
+    <button id="settings-btn" onclick="toggleSettings()">⚙️ 更改設定</button>
+
+    <div id="settings-panel">
+        <div class="settings-content">
+            <div class="section-title">1. 訓練模式</div>
+            <select id="mode-select" onchange="toggleUI()">
+                <option value="fixation">定點注視 (九宮格)</option>
+                <option value="tracking" selected>移動追視 (隨機軌跡)</option>
+            </select>
+
+            <div id="tracking-config">
+                <div class="section-title">2. 選擇路線 (可多選)</div>
+                <label class="option-row"><input type="checkbox" name="path" value="horizontal" checked> <span class="option-text">橫向往返 (高低隨機)</span></label>
+                <label class="option-row"><input type="checkbox" name="path" value="vertical"> <span class="option-text">縱向往返 (左右隨機)</span></label>
+                <label class="option-row"><input type="checkbox" name="path" value="top-arc"> <span class="option-text">上半圓 ⌒</span></label>
+                <label class="option-row"><input type="checkbox" name="path" value="bottom-arc"> <span class="option-text">下半圓 ◡</span></label>
+
+                <div class="section-title">3. 移動速度</div>
+                <select id="speed-select">
+                    <option value="0.001">超慢</option>
+                    <option value="0.003" selected>慢速 (推薦)</option>
+                    <option value="0.006">中速</option>
+                </select>
+            </div>
+
+            <div class="section-title">4. 凝視觸發: <span id="dwell-label">1.0</span> 秒</div>
+            <input type="range" id="dwell-range" min="0.1" max="3" step="0.1" value="1.0" oninput="document.getElementById('dwell-label').innerText=this.value">
+
+            <div class="section-title">5. 相片大小: <span id="size-label">5</span> cm</div>
+            <input type="range" id="size-range" min="3" max="12" step="0.5" value="5" oninput="document.getElementById('size-label').innerText=this.value">
+        </div>
+        
+        <div class="button-area">
+            <button class="save-btn" onclick="saveAndStart()">確認並套用設定</button>
+        </div>
+    </div>
+
+    <div id="start-overlay">
+        <button class="btn-start" onclick="initGame()">開始訓練</button>
+    </div>
+
+    <div id="game-area">
+        <canvas id="fireworks"></canvas>
+        <div id="target-container">
+            <img id="dimsum-img" src="" alt="點心">
+        </div>
+    </div>
+
+    <audio id="audio" src="simsumsongshort.mp3"></audio>
+
+    <script>
+        const dimsumFiles = [
+            { name: "叉燒包", file: "chasiubao.avif" }, { name: "煎堆仔", file: "jin.jpg" },
+            { name: "蘿蔔糕", file: "lobago.jpg" }, { name: "糯米雞", file: "lomig.jpg" },
+            { name: "馬拉糕", file: "malaigo.jpg" }, { name: "燒賣", file: "siumai.jpg" }
+        ];
+
+        let state = { mode: 'tracking', dwell: 1000, size: 5, paths: ['horizontal'], currentPath: '', speed: 0.003, t: 0, offset: 0.5 };
+        let timer, moveId, isSuccess = false;
+
+        function toggleSettings() {
+            const p = document.getElementById('settings-panel');
+            p.style.display = (p.style.display === 'flex') ? 'none' : 'flex';
+            toggleUI();
+        }
+
+        function toggleUI() {
+            document.getElementById('tracking-config').style.display = (document.getElementById('mode-select').value === 'tracking') ? 'block' : 'none';
+        }
+
+        function saveAndStart() {
+            state.mode = document.getElementById('mode-select').value;
+            state.speed = parseFloat(document.getElementById('speed-select').value);
+            state.dwell = parseFloat(document.getElementById('dwell-range').value) * 1000;
+            state.size = parseFloat(document.getElementById('size-range').value);
+            
+            const boxes = document.querySelectorAll('input[name="path"]:checked');
+            state.paths = Array.from(boxes).map(b => b.value);
+            if (state.paths.length === 0) state.paths = ['horizontal'];
+
+            document.documentElement.style.setProperty('--target-size', state.size + 'cm');
+            document.getElementById('settings-panel').style.display = 'none';
+            if (document.getElementById('game-area').style.display === 'block') next();
+        }
+
+        function initGame() {
+            document.getElementById('start-overlay').style.display = 'none';
+            document.getElementById('game-area').style.display = 'block';
+            saveAndStart();
+        }
+
+        function speak(t) {
+            const u = new SpeechSynthesisUtterance(t);
+            u.lang = 'zh-HK';
+            window.speechSynthesis.speak(u);
+        }
+
+        function next() {
+            isSuccess = false;
+            cancelAnimationFrame(moveId);
+            state.t = 0;
+            state.offset = Math.random() * 0.8 + 0.1; // 保持在 10%-90% 範圍內，避免太貼邊
+
+            const item = dimsumFiles[Math.floor(Math.random() * dimsumFiles.length)];
+            document.getElementById('dimsum-img').src = item.file;
+            document.getElementById('target-container').style.display = 'flex';
+            
+            if (state.mode === 'tracking') {
+                state.currentPath = state.paths[Math.floor(Math.random() * state.paths.length)];
+                move();
+            } else {
+                const sPx = state.size * 38;
+                const W = window.innerWidth - sPx - 80;
+                const H = window.innerHeight - sPx - 80;
+                const cols = [40, W/2 + 40, W + 40];
+                const rows = [40, H/2 + 40, H + 40];
+                const el = document.getElementById('target-container');
+                el.style.left = cols[Math.floor(Math.random()*3)] + 'px';
+                el.style.top = rows[Math.floor(Math.random()*3)] + 'px';
+            }
+            speak(item.name + "喺邊度呀？");
+        }
+
+        function move() {
+            if (isSuccess) return;
+            const sPx = state.size * 38;
+            const winW = window.innerWidth - sPx - 40;
+            const winH = window.innerHeight - sPx - 40;
+            state.t += state.speed;
+
+            let x, y;
+            const margin = 20;
+
+            switch(state.currentPath) {
+                case 'horizontal':
+                    x = (Math.sin(state.t * Math.PI) + 1) / 2 * winW + margin;
+                    y = state.offset * winH + margin; 
+                    break;
+                case 'vertical':
+                    x = state.offset * winW + margin;
+                    y = (Math.sin(state.t * Math.PI) + 1) / 2 * winH + margin;
+                    break;
+                case 'top-arc':
+                    x = (Math.cos(state.t * Math.PI) + 1) / 2 * winW + margin;
+                    y = (1 - Math.sin(state.t * Math.PI)) * winH + margin;
+                    break;
+                case 'bottom-arc':
+                    x = (Math.cos(state.t * Math.PI) + 1) / 2 * winW + margin;
+                    y = Math.sin(state.t * Math.PI) * winH + margin;
+                    break;
+            }
+
+            const el = document.getElementById('target-container');
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            moveId = requestAnimationFrame(move);
+        }
+
+        const container = document.getElementById('target-container');
+        container.onmouseenter = () => {
+            if (isSuccess) return;
+            timer = setTimeout(() => {
+                isSuccess = true;
+                container.style.display = 'none';
+                const a = document.getElementById('audio');
+                a.currentTime = 0; a.play();
+                startFireworks();
+                setTimeout(next, 8000);
+            }, state.dwell);
+        };
+        container.onmouseleave = () => clearTimeout(timer);
+
+        const cvs = document.getElementById('fireworks');
+        const ctx = cvs.getContext('2d');
+        let pts = [];
+        function startFireworks() { cvs.width=window.innerWidth; cvs.height=window.innerHeight; pts=[]; loop(); }
+        function loop() {
+            ctx.fillStyle='rgba(0,0,0,0.2)'; ctx.fillRect(0,0,cvs.width,cvs.height);
+            if(Math.random()<0.1) {
+                let x=Math.random()*cvs.width, y=Math.random()*cvs.height*0.5, c=`hsl(${Math.random()*360},100%,50%)`;
+                for(let i=0; i<30; i++) pts.push({x,y,c,vx:(Math.random()-0.5)*10,vy:(Math.random()-0.5)*10,a:1});
+            }
+            pts.forEach((p,i)=>{
+                p.x+=p.vx; p.y+=p.vy; p.a-=0.02;
+                ctx.globalAlpha=p.a; ctx.fillStyle=p.c; ctx.beginPath(); ctx.arc(p.x,p.y,5,0,7); ctx.fill();
+                if(p.a<=0) pts.splice(i,1);
+            });
+            if(isSuccess) requestAnimationFrame(loop);
+            else ctx.clearRect(0,0,cvs.width,cvs.height);
+        }
+    </script>
+</body>
+</html>
